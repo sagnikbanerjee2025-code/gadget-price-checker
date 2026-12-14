@@ -13,11 +13,15 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
+from .catalog import match_rules
 from .schemas import (
-    BenefitType, DealPick, ExcludedOffer, Job, Offer, Recommendation, RetailerResult, Status, UserCard,
+    BenefitType, DealPick, ExcludedOffer, Job, Offer, ProductSpec, Recommendation, RetailerResult, Status,
+    UserCard,
 )
 
 MIN_MATCH_CONFIDENCE = 0.7
+AMBIGUOUS_MATCH_CAP = 0.5  # every listing found for a vague query is capped here
+VAGUE_QUERY = "Query too vague to compare fairly — specify model, storage and colour."
 IST = timezone(timedelta(hours=5, minutes=30))
 
 RETAILER_NAMES = {
@@ -25,7 +29,7 @@ RETAILER_NAMES = {
 }
 
 # Warnings this module adds (removed and re-added on every pricing pass, so pricing is idempotent).
-_PRICING_WARNINGS = ("cap_unverified", "low_match_confidence: match score")
+_PRICING_WARNINGS = ("cap_unverified", "low_match_confidence: match score", "ambiguous_query")
 
 
 def name_of(retailer: str) -> str:
@@ -270,7 +274,11 @@ COLOURS = {
     "black", "white", "blue", "green", "pink", "red", "yellow", "purple", "violet", "gold", "silver", "grey",
     "gray", "titanium", "natural", "desert", "teal", "ultramarine", "midnight", "starlight", "graphite",
     "orange", "cream", "lavender", "mint", "bronze", "beige", "brown", "navy", "aqua", "coral", "sage",
+    "obsidian", "frost", "indigo", "porcelain", "hazel", "silverblue", "whitesilver", "sand", "charcoal",
 }
+# Sizes up to this many GB are RAM; storage options start at 64GB.
+RAM_MAX_GB = 48
+_RAM_WORDS = {"ram", "unified", "memory", "ddr4", "ddr5", "lpddr4x", "lpddr5", "lpddr5x"}
 # A model token followed by one of these is a DIFFERENT model ("iPhone 16" vs "iPhone 16 Plus").
 SUFFIXES = {
     "plus", "pro", "max", "ultra", "mini", "e", "fe", "lite", "neo", "air", "prime", "edge", "fold", "flip",
@@ -283,13 +291,73 @@ def _tokens(text: str) -> List[str]:
     return re.findall(r"[a-z0-9]+", t)
 
 
+def _gb(tok: str) -> Optional[int]:
+    m = re.fullmatch(r"(\d+)(gb|tb)", tok)
+    return int(m.group(1)) * (1024 if m.group(2) == "tb" else 1) if m else None
+
+
+def _storage_sizes(toks: List[str]) -> Set[str]:
+    return {t for t in toks if (_gb(t) or 0) > RAM_MAX_GB}
+
+
+def _ram_sizes(toks: List[str]) -> Set[str]:
+    """Small sizes in a RAM context ('12gb ram', '16gb unified memory', '12gb+256gb', '16 gb/512 gb').
+    A bare '6gb' (e.g. GPU memory in 'RTX 4050-6GB') is not counted."""
+    out = set()
+    for i, t in enumerate(toks):
+        g = _gb(t)
+        if g is None or g > RAM_MAX_GB:
+            continue
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        prv = toks[i - 1] if i else ""
+        if nxt in _RAM_WORDS or prv == "ram" or (_gb(nxt) or 0) > RAM_MAX_GB:
+            out.add(t)
+    return out
+
+
+def _phrase_in(phrase: List[str], toks: List[str]) -> bool:
+    n = len(phrase)
+    return n > 0 and any(toks[i:i + n] == phrase for i in range(len(toks) - n + 1))
+
+
 def parse_query(query: str) -> dict:
     toks = _tokens(query)
-    storage = [t for t in toks if re.fullmatch(r"\d+(gb|tb)", t)]
+    sizes = [t for t in toks if _gb(t) is not None]
+    storage = [t for t in sizes if _gb(t) > RAM_MAX_GB]
+    ram = [t for t in sizes if _gb(t) <= RAM_MAX_GB]
     colours = [t for t in toks if t in COLOURS]
     brand = toks[0] if toks else ""
-    model = [t for t in toks[1:] if t not in storage and t not in colours and t not in ("ram", "5g", "4g")]
-    return {"brand": brand, "model": model, "storage": storage, "colours": colours}
+    # The model is the words before the first size or colour word: in "Apple iPhone 17 256GB Mist Blue"
+    # the model is "iphone 17" ("mist" is part of the colour name, not the model).
+    model = []
+    for t in toks[1:]:
+        if t in sizes or t in colours:
+            break
+        if t not in ("ram", "5g", "4g", "ssd", "storage", "rom"):
+            model.append(t)
+    return {"brand": brand, "model": model, "storage": storage, "ram": ram, "colours": colours}
+
+
+def analyse_query(query: str) -> Tuple[bool, List[str]]:
+    """Free text -> (ambiguous, missing fields).
+
+    The model counts as given only if some model word has a digit ('16', 's25', 'm4', '7520u'):
+    'Apple iPhone' or 'Samsung Galaxy' name a whole family. Ambiguous = model or storage missing;
+    a missing colour is reported but alone does not make the query ambiguous."""
+    q = parse_query(query)
+    missing = []
+    if not any(re.search(r"\d", t) for t in q["model"]):
+        missing.append("model")
+    if not q["storage"]:
+        missing.append("storage")
+    if not q["colours"]:
+        missing.append("colour")
+    return ("model" in missing or "storage" in missing), missing
+
+
+def _join(words: Sequence[str]) -> str:
+    words = list(words)
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1] if words else ""
 
 
 def _model_matches(model: List[str], title: List[str]) -> Tuple[bool, str]:
@@ -328,9 +396,7 @@ def match_confidence(query: str, title: Optional[str], variant: Optional[str],
         notes.append(why)
     for s in q["storage"]:
         if s not in all_toks:
-            others = sorted({t for t in all_toks if re.fullmatch(r"\d+(gb|tb)", t)} - {s})
-            # RAM sizes (e.g. 8gb next to "ram") are not storage.
-            others = [o for o in others if not _is_ram(o, all_toks)]
+            others = sorted(_storage_sizes(all_toks) - {s})  # RAM sizes (<= 48GB) are not storage
             if others:
                 cap = min(cap, 0.3)
                 notes.append(f"storage {s} not found; listing shows {', '.join(others)}")
@@ -354,23 +420,128 @@ def match_confidence(query: str, title: Optional[str], variant: Optional[str],
     return round(final, 2), notes
 
 
-def _is_ram(tok: str, toks: List[str]) -> bool:
-    i = toks.index(tok)
-    return i + 1 < len(toks) and toks[i + 1] == "ram"
+def _model_matches_any(names: Sequence[str], title: List[str]) -> Tuple[bool, str]:
+    """Try each name form ('TUF Gaming A15', 'TUF A15'); also without the family word when the rest is a
+    model code ('Galaxy S25 Ultra' -> 'S25 Ultra', as Flipkart writes it)."""
+    why = ""
+    for name in names:
+        mt = _tokens(name)
+        forms = [mt]
+        if len(mt) >= 2 and re.search(r"[a-z]", mt[1]) and re.search(r"\d", mt[1]):
+            forms.append(mt[1:])
+        for f in forms:
+            ok, w = _model_matches(f, title)
+            if ok:
+                return True, ""
+            if not why or "different model" in w:
+                why = w
+    return False, why
+
+
+def _colours_in(colours: Sequence[str], toks: List[str]) -> List[str]:
+    """Catalog colour names present in toks; 'Silver' is dropped when 'Silver Shadow' is also present."""
+    found = [c for c in colours if _phrase_in(_tokens(c), toks)]
+    return [c for c in found
+            if not any(d != c and len(_tokens(d)) > len(_tokens(c)) and _phrase_in(_tokens(c), _tokens(d))
+                       for d in found)]
+
+
+def spec_match_confidence(spec: ProductSpec, title: Optional[str], variant: Optional[str],
+                          agent_conf: Optional[float]) -> Tuple[Optional[float], List[str]]:
+    """Field-by-field match of a listing against an exact catalog spec. -> (score, notes)."""
+    if not title:
+        return None, ["no listed title to check"]
+    rules = match_rules(spec)
+    tt = _tokens(title)
+    all_toks = tt + _tokens(variant or "")
+    score, cap, notes = 1.0, 1.0, []
+
+    if not _phrase_in(_tokens(spec.brand), tt):
+        score -= 0.1
+        notes.append(f"brand '{spec.brand}' not in title")
+    ok, why = _model_matches_any(rules["match_model"], tt)
+    if not ok:
+        cap = min(cap, 0.2)
+        notes.append(why)
+    for k in rules["key_tokens"]:
+        if not _phrase_in(_tokens(k), all_toks):
+            cap = min(cap, 0.5)
+            notes.append(f"'{k}' (processor/chip) not in title; may be a different configuration")
+    for k in rules["reject_tokens"]:
+        if _phrase_in(_tokens(k), tt):
+            cap = min(cap, 0.3)
+            notes.append(f"title has '{k}', a different product")
+
+    s = spec.storage.lower()
+    if s not in all_toks:
+        others = sorted(_storage_sizes(all_toks) - {s})
+        if others:
+            cap = min(cap, 0.3)
+            notes.append(f"storage {spec.storage} not found; listing shows {', '.join(others)}")
+        else:
+            score -= 0.15
+            notes.append(f"storage {spec.storage} not confirmed in title/variant")
+    if spec.ram:
+        r = spec.ram.lower()
+        if r not in all_toks:
+            others = sorted(_ram_sizes(all_toks) - {r})
+            if others:
+                cap = min(cap, 0.4)
+                notes.append(f"RAM {spec.ram} not found; listing shows {', '.join(others)}")
+            else:
+                score -= 0.1
+                notes.append(f"RAM {spec.ram} not confirmed in title/variant")
+
+    present = _colours_in(rules["colours"], all_toks)
+    if spec.colour.lower() not in [c.lower() for c in present]:
+        if present:
+            cap = min(cap, 0.4)
+            notes.append(f"colour {spec.colour} not found; listing shows {', '.join(present)}")
+        else:
+            score -= 0.1
+            notes.append(f"colour {spec.colour} not confirmed in title/variant")
+
+    rule = round(min(max(score, 0.0), cap), 2)
+    final = min(rule, agent_conf) if agent_conf is not None else rule
+    if agent_conf is not None and agent_conf < rule:
+        notes.append(f"agent confidence {agent_conf:.2f} is lower than the title check")
+    return round(final, 2), notes
 
 
 # ---- Per-retailer pricing --------------------------------------------------------
 
-def price_result(result: RetailerResult, cards: Optional[Sequence[UserCard]], query: str) -> RetailerResult:
-    """Return a copy of `result` with effective_price, basis, offer buckets and match_confidence set."""
+def picked(r: RetailerResult) -> str:
+    """What a retailer's listing is, in a few words: title, plus the selected variant if not in it."""
+    title = _short(r.listed_title, 90) or "an unnamed listing"
+    v = (r.matched_variant or "").strip()
+    shown = set(_tokens(r.listed_title or ""))
+    return f"{title} [{v}]" if v and not set(_tokens(v)) <= shown else title
+
+
+def price_result(result: RetailerResult, cards: Optional[Sequence[UserCard]], query: str,
+                 spec: Optional[ProductSpec] = None,
+                 ambiguous_missing: Optional[Sequence[str]] = None) -> RetailerResult:
+    """Return a copy of `result` with effective_price, basis, offer buckets and match_confidence set.
+
+    spec: exact catalog product (match is checked field by field); else `query` free text is used.
+    ambiguous_missing: set when the free-text query is too vague (e.g. ["model", "storage", "colour"]);
+    the match is then capped at 0.5 and an ambiguous_query warning added."""
     r = result.model_copy(deep=True)
     r.warnings = [w for w in r.warnings if not w.startswith(_PRICING_WARNINGS)]
     r.effective_price = r.basis = r.applied_offer = r.discount_applied = None
     r.cashback_offers, r.emi_offers, r.excluded_offers = [], [], []
 
-    conf, conf_notes = match_confidence(query, r.listed_title, r.matched_variant, r.agent_match_confidence)
+    if spec is not None:
+        conf, conf_notes = spec_match_confidence(spec, r.listed_title, r.matched_variant, r.agent_match_confidence)
+    else:
+        conf, conf_notes = match_confidence(query, r.listed_title, r.matched_variant, r.agent_match_confidence)
+    if ambiguous_missing:
+        conf = min(conf, AMBIGUOUS_MATCH_CAP) if conf is not None else None
+        if r.listed_title:
+            r._warn(f"ambiguous_query: picked {picked(r)}, but the query didn't specify "
+                    f"{_join(ambiguous_missing)}")
     r.match_confidence = conf
-    if conf is not None and conf < MIN_MATCH_CONFIDENCE:
+    if conf is not None and conf < MIN_MATCH_CONFIDENCE and not ambiguous_missing:
         r._warn(f"low_match_confidence: match score {conf:.2f} < {MIN_MATCH_CONFIDENCE} "
                 f"({'; '.join(conf_notes) or 'low agent confidence'})")
 
@@ -467,7 +638,51 @@ def _short(text: Optional[str], n: int = 160) -> str:
     return t if len(t) <= n else t[: n - 3] + "..."
 
 
-def recommend(results: Sequence[RetailerResult], budget: Optional[float] = None) -> Recommendation:
+def _variant_conflicts(a: RetailerResult, b: RetailerResult, unspecified: Sequence[str],
+                       colours: Optional[Sequence[str]]) -> List[str]:
+    """Fields (among those the query left open) where two listings visibly differ."""
+    ta = _tokens(f"{a.listed_title or ''} {a.matched_variant or ''}")
+    tb = _tokens(f"{b.listed_title or ''} {b.matched_variant or ''}")
+    out = []
+    if "colour" in unspecified:
+        if colours:
+            ca, cb = {c.lower() for c in _colours_in(colours, ta)}, {c.lower() for c in _colours_in(colours, tb)}
+        else:
+            ca, cb = {t for t in ta if t in COLOURS}, {t for t in tb if t in COLOURS}
+        if ca and cb and not ca & cb:
+            out.append("colour")
+    if "ram" in unspecified:
+        ra, rb = _ram_sizes(ta), _ram_sizes(tb)
+        if ra and rb and not ra & rb:
+            out.append("RAM")
+    return out
+
+
+def recommend(results: Sequence[RetailerResult], budget: Optional[float] = None, *,
+              ambiguous_missing: Optional[Sequence[str]] = None,
+              unspecified: Sequence[str] = (), colours: Optional[Sequence[str]] = None) -> Recommendation:
+    """Best deal + trade-offs.
+
+    ambiguous_missing: the query was too vague -> nothing is ranked; each retailer's pick is listed.
+    unspecified: fields the query left open ("colour", "ram"); if usable listings differ in one of them they
+    are different variants and are never ranked against each other."""
+    if ambiguous_missing:
+        rec = Recommendation()
+        picks = []
+        for r in results:
+            nm = name_of(r.retailer)
+            if r.status in (Status.ok, Status.out_of_stock) and r.listed_title:
+                price = f" at {inr(r.listed_price)}" if r.listed_price else ""
+                stock = ", out of stock" if r.status == Status.out_of_stock else ""
+                picks.append(f"{nm} picked {picked(r)}{price}{stock}")
+                rec.not_considered.append(f"{nm}: not ranked - query too vague; picked {picked(r)}{price}")
+            else:
+                rec.not_considered.append(f"{nm}: {r.status.value} - {_short(r.status_reason) or 'no reason given'}")
+        rec.summary = (f"{VAGUE_QUERY} The query didn't specify {_join(ambiguous_missing)}, so each retailer "
+                       "picked its own product and the prices are not comparable."
+                       + (" " + "; ".join(picks) + "." if picks else ""))
+        return rec
+
     usable, not_considered = [], []
     for r in results:
         nm = name_of(r.retailer)
@@ -488,6 +703,17 @@ def recommend(results: Sequence[RetailerResult], budget: Optional[float] = None)
     if not usable:
         rec.summary = "No usable results yet." if not results else \
             "No retailer returned a usable in-stock price for this product."
+        return rec
+
+    conflicts = sorted({f for i, a in enumerate(usable) for b in usable[i + 1:]
+                        for f in _variant_conflicts(a, b, unspecified, colours)})
+    if conflicts:
+        rec.summary = (f"Retailers matched different variants ({_join(conflicts)} differ), so they are not ranked "
+                       "against each other: "
+                       + "; ".join(f"{name_of(r.retailer)} picked {picked(r)} at {inr(r.listed_price)}"
+                                   for r in usable)
+                       + f". Specify the {_join(conflicts).lower()} (or use the product picker) to compare.")
+        rec.trade_offs.append(f"Not ranked: the listings differ in {_join(conflicts)}.")
         return rec
 
     dates = {r.retailer: delivery_date(r.delivery_estimate, _today(r)) for r in usable}
@@ -555,11 +781,23 @@ def recommend(results: Sequence[RetailerResult], budget: Optional[float] = None)
 
 
 def price_job(job: Job) -> Job:
-    """Price every finished retailer result and refresh the job's recommendation (in place)."""
+    """Price every finished retailer result and refresh the job's recommendation (in place).
+
+    Ambiguity is re-derived from the query every time (deterministic), so older saved runs get it too."""
+    if job.spec is not None:
+        job.query_ambiguous, job.missing_fields = False, []
+        unspecified, colours = (), match_rules(job.spec)["colours"]
+    else:
+        job.query_ambiguous, job.missing_fields = analyse_query(job.query)
+        q = parse_query(job.query)
+        unspecified = [f for f, given in (("colour", q["colours"]), ("ram", q["ram"])) if not given]
+        colours = None
+    missing = job.missing_fields if job.query_ambiguous else None
     results = []
     for p in job.retailers:
         if p.result is not None:
-            p.result = price_result(p.result, job.cards, job.query)
+            p.result = price_result(p.result, job.cards, job.query, spec=job.spec, ambiguous_missing=missing)
             results.append(p.result)
-    job.recommendation = recommend(results, job.budget)
+    job.recommendation = recommend(results, job.budget, ambiguous_missing=missing,
+                                   unspecified=unspecified, colours=colours)
     return job

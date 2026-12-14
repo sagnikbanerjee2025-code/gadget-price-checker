@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .catalog import load_catalog, validate_spec
 from .jobs import load_latest_job, store
 from .schemas import CheckRequest, Job
 
@@ -16,9 +17,23 @@ async def health():
     return {"ok": True}
 
 
+@app.get("/api/catalog")
+async def catalog():
+    """Phones and laptops for the product picker: brand, model, storage/RAM options, colours. No prices."""
+    return load_catalog()
+
+
 @app.post("/api/check", response_model=Job, status_code=202)
 async def start_check(req: CheckRequest):
-    """Start a check across all retailers. Poll GET /api/check/{job_id} for progress."""
+    """Start a check across all retailers. Poll GET /api/check/{job_id} for progress.
+
+    Body: {"spec": {category, brand, model, ram?, storage, colour}} (exact, from /api/catalog), or {"q": "..."}
+    free text. If both are given, spec wins. A vague q (no model or storage) still runs but is never ranked."""
+    if req.spec is not None:
+        errors = validate_spec(req.spec)
+        if errors:
+            raise HTTPException(status_code=422, detail="; ".join(errors))
+        return store.start("", req.pincode, cards=req.cards, budget=req.budget, spec=req.spec)
     return store.start(req.q.strip(), req.pincode, cards=req.cards, budget=req.budget)
 
 

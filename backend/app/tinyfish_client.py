@@ -24,9 +24,10 @@ from urllib.parse import quote, urlparse
 import httpx
 from pydantic import ValidationError
 
+from .catalog import search_text
 from .config import Settings, get_settings
 from .schemas import (
-    EXTRACT_OUTPUT_SCHEMA, FIND_OUTPUT_SCHEMA, Candidate, RetailerResult, RunInfo, Status,
+    EXTRACT_OUTPUT_SCHEMA, FIND_OUTPUT_SCHEMA, Candidate, ProductSpec, RetailerResult, RunInfo, Status,
 )
 
 log = logging.getLogger(__name__)
@@ -184,18 +185,36 @@ _SAFETY = """SAFETY RULES (always apply):
 - Dismiss harmless popups (login prompts, location, cookie, app banners) only by closing them with their X / close."""
 
 
-def build_find_goal(retailer: Retailer, query: str) -> str:
-    alts = alternative_queries(query)
+def spec_target(spec: ProductSpec) -> str:
+    """The exact fields of a catalog product, as a block for the agent goals."""
+    lines = [
+        f"- Category: {spec.category.value}",
+        f"- Brand: {spec.brand}",
+        f"- Model: {spec.model} (exactly this model: a listing with an extra suffix such as Plus, Pro, Max, Ultra, "
+        "mini, e, FE, Lite or Air, or another generation, is a DIFFERENT model"
+        + ("; the processor/chip in brackets must match too" if "(" in spec.model else "") + ")",
+    ]
+    if spec.ram:
+        lines.append(f"- RAM: {spec.ram}")
+    lines += [f"- Storage: {spec.storage}", f"- Colour: {spec.colour}"]
+    return "\n".join(lines)
+
+
+def build_find_goal(retailer: Retailer, query: str, spec: Optional[ProductSpec] = None) -> str:
+    search = search_text(spec) if spec else query
+    alts = alternative_queries(search)
     alt_text = ", ".join(f'"{a}"' for a in alts)
     start = (
         "You start on the search results page for the target."
         if retailer.search_url
-        else f'Use the {retailer.name} search box to search for: "{query}"'
+        else f'Use the {retailer.name} search box to search for: "{search}"'
     )
+    target = (f'Target product: "{query}". Every one of these fields must match:\n{spec_target(spec)}'
+              if spec else f'Target product: "{query}"')
     safety = _SAFETY.format(pincode_rule="- Do not enter any pincode or address in this task.")
     return f"""You are FINDING one exact product on {retailer.name} for a price-comparison tool.
 Your only job is to identify the exact product listing and return its URL. Do not extract prices or offers.
-Target product: "{query}"
+{target}
 
 {NO_STEP_LIMIT}
 
@@ -229,7 +248,10 @@ RETURN:
 Return JSON only, matching the output schema."""
 
 
-def build_extract_goal(retailer: Retailer, query: str, product_url: str, pincode: Optional[str] = None) -> str:
+def build_extract_goal(retailer: Retailer, query: str, product_url: str, pincode: Optional[str] = None,
+                       spec: Optional[ProductSpec] = None) -> str:
+    target = (f'Target product: "{query}". If the page offers a variant selector, make sure exactly this variant '
+              f"is selected:\n{spec_target(spec)}" if spec else f'Target product: "{query}"')
     if pincode:
         pincode_rule = (
             f"- Delivery pincode: {pincode}. Enter it ONLY in the product page's delivery/pincode box. "
@@ -243,7 +265,7 @@ def build_extract_goal(retailer: Retailer, query: str, product_url: str, pincode
 
     return f"""You are reading ONE product page on {retailer.name} for a price-comparison tool.
 You start on the product page: {product_url}
-Target product: "{query}"
+{target}
 
 {NO_STEP_LIMIT}
 
@@ -503,8 +525,11 @@ async def check_retailer(
     client: Optional[TinyFishClient] = None,
     on_started: Optional[StartedCallback] = None,
     on_status: Optional[StatusCallback] = None,
+    spec: Optional[ProductSpec] = None,
 ) -> RetailerResult:
-    """FIND then EXTRACT on one retailer. Never raises: errors become status 'failed'."""
+    """FIND then EXTRACT on one retailer. Never raises: errors become status 'failed'.
+
+    spec: exact catalog product; the goals then list every field and the search uses its search text."""
     retailer = RETAILERS[retailer_key]
     own = client is None
     started = _now()
@@ -530,7 +555,8 @@ async def check_retailer(
 
         # ---- FIND ----
         run, info = await client.run(
-            retailer.start_url(query), build_find_goal(retailer, query), FIND_OUTPUT_SCHEMA,
+            retailer.start_url(search_text(spec) if spec else query), build_find_goal(retailer, query, spec),
+            FIND_OUTPUT_SCHEMA,
             "find", on_started, on_status,
         )
         runs.append(info)
@@ -558,7 +584,7 @@ async def check_retailer(
 
         # ---- EXTRACT ----
         run, info = await client.run(
-            extract_url, build_extract_goal(retailer, query, extract_url, pincode), EXTRACT_OUTPUT_SCHEMA,
+            extract_url, build_extract_goal(retailer, query, extract_url, pincode, spec), EXTRACT_OUTPUT_SCHEMA,
             "extract", on_started, on_status,
         )
         runs.append(info)

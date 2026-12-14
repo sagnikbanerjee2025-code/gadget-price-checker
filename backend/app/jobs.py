@@ -15,10 +15,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .catalog import canonical_name, canonical_spec
 from .config import get_settings
-from .pricing import price_job
+from .pricing import analyse_query, price_job
 from .schemas import (
-    Job, JobState, ProgressState, RetailerProgress, RetailerResult, Status, UserCard,
+    Job, JobState, ProductSpec, ProgressState, RetailerProgress, RetailerResult, Status, UserCard,
 )
 from .tinyfish_client import RETAILERS, check_retailer
 
@@ -51,11 +52,21 @@ def _now() -> datetime:
 
 def new_job(query: str, pincode: Optional[str] = None,
             retailers: Sequence[str] = ALL_RETAILERS,
-            cards: Optional[Sequence[UserCard]] = None, budget: Optional[float] = None) -> Job:
+            cards: Optional[Sequence[UserCard]] = None, budget: Optional[float] = None,
+            spec: Optional[ProductSpec] = None) -> Job:
+    """spec given: the query is its canonical name. Free text: flagged as ambiguous up front if vague."""
     now = _now()
+    if spec is not None:
+        spec = canonical_spec(spec)
+        query, ambiguous, missing = canonical_name(spec), False, []
+    else:
+        ambiguous, missing = analyse_query(query)
     return Job(
         job_id=uuid.uuid4().hex,
         query=query,
+        spec=spec,
+        query_ambiguous=ambiguous,
+        missing_fields=missing,
         pincode=pincode,
         cards=list(cards) if cards else None,
         budget=budget,
@@ -99,8 +110,9 @@ async def _run_one(job: Job, p: RetailerProgress, sem: asyncio.Semaphore, check_
                 p.tinyfish_status = run.get("status")
                 p.streaming_url = run.get("streaming_url") or p.streaming_url
 
+            extra = {"spec": job.spec} if job.spec is not None else {}
             result = await check_fn(
-                p.retailer, job.query, job.pincode, on_started=on_started, on_status=on_status
+                p.retailer, job.query, job.pincode, on_started=on_started, on_status=on_status, **extra
             )
     except Exception as e:  # noqa: BLE001 - check_fn should not raise, but never let it escape
         log.exception("%s crashed", p.retailer)
@@ -152,8 +164,9 @@ class JobStore:
 
     def start(self, query: str, pincode: Optional[str] = None,
               cards: Optional[Sequence[UserCard]] = None, budget: Optional[float] = None,
-              check_fn: CheckFn = check_retailer, save: bool = True) -> Job:
-        job = new_job(query, pincode, cards=cards, budget=budget)
+              check_fn: CheckFn = check_retailer, save: bool = True,
+              spec: Optional[ProductSpec] = None) -> Job:
+        job = new_job(query, pincode, cards=cards, budget=budget, spec=spec)
         self._jobs[job.job_id] = job
         # Finished API jobs are saved to backend/runs/ so /api/runs/latest can serve them.
         task = asyncio.create_task(run_job(job, check_fn, save=save))

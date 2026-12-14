@@ -1,0 +1,104 @@
+{
+  "version": "2026-12-14",
+  "note": "Models, storage/RAM options and colours as listed on Amazon.in and Flipkart (checked 2026-12-14 with TinyFish search). No prices: prices always come from live retailer pages. match_model: name forms retailers use in titles. key_tokens: must appear in the listing title (processor/chip), else it is probably a different configuration. reject_tokens: if present, the listing is a different product.",
+  "products": [
+    {
+      "category": "phone", "brand": "Apple", "model": "iPhone 17",
+      "search_name": "Apple iPhone 17",
+      "variants": [{"storage": "256GB"}, {"storage": "512GB"}],
+      "colours": ["Black", "White", "Lavender", "Sage", "Mist Blue"]
+    },
+    {
+      "category": "phone", "brand": "Apple", "model": "iPhone 17 Pro",
+      "search_name": "Apple iPhone 17 Pro",
+      "variants": [{"storage": "256GB"}, {"storage": "512GB"}, {"storage": "1TB"}],
+      "colours": ["Cosmic Orange", "Deep Blue", "Silver"]
+    },
+    {
+      "category": "phone", "brand": "Apple", "model": "iPhone 16",
+      "search_name": "Apple iPhone 16",
+      "variants": [{"storage": "128GB"}, {"storage": "256GB"}, {"storage": "512GB"}],
+      "colours": ["Black", "White", "Pink", "Teal", "Ultramarine"]
+    },
+    {
+      "category": "phone", "brand": "Samsung", "model": "Galaxy S26 Ultra",
+      "search_name": "Samsung Galaxy S26 Ultra 5G",
+      "variants": [{"ram": "12GB", "storage": "256GB"}, {"ram": "12GB", "storage": "512GB"}],
+      "colours": ["Black", "Cobalt Violet", "Sky Blue", "Silver Shadow"]
+    },
+    {
+      "category": "phone", "brand": "Samsung", "model": "Galaxy S25 Ultra",
+      "search_name": "Samsung Galaxy S25 Ultra 5G",
+      "variants": [{"ram": "12GB", "storage": "256GB"}, {"ram": "12GB", "storage": "512GB"}],
+      "colours": ["Titanium Black", "Titanium Gray", "Titanium Silverblue", "Titanium Whitesilver"]
+    },
+    {
+      "category": "phone", "brand": "OnePlus", "model": "OnePlus 15",
+      "search_name": "OnePlus 15",
+      "variants": [{"ram": "12GB", "storage": "256GB"}, {"ram": "16GB", "storage": "512GB"}],
+      "colours": ["Infinite Black", "Sand Storm"]
+    },
+    {
+      "category": "phone", "brand": "Google", "model": "Pixel 10",
+      "search_name": "Google Pixel 10 5G",
+      "variants": [{"ram": "12GB", "storage": "256GB"}],
+      "colours": ["Obsidian", "Frost", "Indigo"]
+    },
+    {
+      "category": "laptop", "brand": "Apple", "model": "MacBook Air 13-inch (M4)",
+      "search_name": "Apple MacBook Air 13 inch M4",
+      "match_model": ["MacBook Air"], "key_tokens": ["m4"], "reject_tokens": ["15 inch", "m2", "m3"],
+      "variants": [{"ram": "16GB", "storage": "256GB"}, {"ram": "16GB", "storage": "512GB"}, {"ram": "24GB", "storage": "512GB"}],
+      "colours": ["Midnight", "Sky Blue", "Starlight", "Silver"]
+    },
+    {
+      "category": "laptop", "brand": "Apple", "model": "MacBook Pro 14-inch (M5)",
+      "search_name": "Apple MacBook Pro 14 inch M5",
+      "match_model": ["MacBook Pro"], "key_tokens": ["m5"], "reject_tokens": ["m5 pro", "m5 max", "m4"],
+      "variants": [{"ram": "16GB", "storage": "512GB"}, {"ram": "16GB", "storage": "1TB"}, {"ram": "24GB", "storage": "1TB"}],
+      "colours": ["Space Black", "Silver"]
+    },
+    {
+      "category": "laptop", "brand": "ASUS", "model": "Vivobook 15 (Intel Core 5 120U)",
+      "search_name": "ASUS Vivobook 15 Intel Core 5 120U",
+      "match_model": ["Vivobook 15"], "key_tokens": ["120u"],
+      "variants": [{"ram": "16GB", "storage": "512GB"}],
+      "colours": ["Cool Silver", "Quiet Blue"]
+    },
+    {
+      "category": "laptop", "brand": "ASUS", "model": "TUF Gaming A15 (Ryzen 7 7445HS, RTX 3050)",
+      "search_name": "ASUS TUF Gaming A15 Ryzen 7 7445HS RTX 3050",
+      "match_model": ["TUF Gaming A15", "TUF A15"], "key_tokens": ["7445hs", "3050"],
+      "variants": [{"ram": "16GB", "storage": "512GB"}],
+      "colours": ["Graphite Black"]
+    },
+    {
+      "category": "laptop", "brand": "HP", "model": "Victus 15 (Core i5-13420H, RTX 4050)",
+      "search_name": "HP Victus i5-13420H RTX 4050",
+      "match_model": ["Victus"], "key_tokens": ["13420h", "4050"],
+      "variants": [{"ram": "16GB", "storage": "512GB"}],
+      "colours": ["Mica Silver"]
+    },
+    {
+      "category": "laptop", "brand": "HP", "model": "HP 15 (Ryzen 5 7520U)",
+      "search_name": "HP 15 AMD Ryzen 5 7520U",
+      "match_model": ["HP 15"], "key_tokens": ["7520u"],
+      "variants": [{"ram": "16GB", "storage": "512GB"}],
+      "colours": ["Silver"]
+    },
+    {
+      "category": "laptop", "brand": "Dell", "model": "Dell 15 (Core i5-1334U)",
+      "search_name": "Dell 15 Intel Core i5-1334U",
+      "match_model": ["Dell 15", "Inspiron 15"], "key_tokens": ["1334u"],
+      "variants": [{"ram": "16GB", "storage": "512GB"}],
+      "colours": ["Carbon Black"]
+    },
+    {
+      "category": "laptop", "brand": "Lenovo", "model": "IdeaPad Slim 3 (Ryzen 5 7520U)",
+      "search_name": "Lenovo IdeaPad Slim 3 Ryzen 5 7520U",
+      "match_model": ["IdeaPad Slim 3"], "key_tokens": ["7520u"],
+      "variants": [{"ram": "16GB", "storage": "512GB"}],
+      "colours": ["Grey"]
+    }
+  ]
+}

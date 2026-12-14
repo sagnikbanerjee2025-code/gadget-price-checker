@@ -268,13 +268,49 @@ class UserCard(BaseModel):
     type: CardType
 
 
+class Category(str, Enum):
+    phone = "phone"
+    laptop = "laptop"
+
+
+_SIZE = r"^\s*\d+\s*(GB|TB|gb|tb)\s*$"
+
+
+class ProductSpec(BaseModel):
+    """An exact product picked from the catalog (GET /api/catalog)."""
+    category: Category
+    brand: str = Field(..., min_length=1, max_length=40)
+    model: str = Field(..., min_length=1, max_length=80)
+    ram: Optional[str] = Field(default=None, pattern=_SIZE, description='e.g. "16GB"')
+    storage: str = Field(..., pattern=_SIZE, description='e.g. "256GB" or "1TB"')
+    colour: str = Field(..., min_length=1, max_length=40)
+
+    @field_validator("ram", "storage")
+    @classmethod
+    def _norm_size(cls, v: Optional[str]) -> Optional[str]:
+        return re.sub(r"\s+", "", v).upper() if v else v
+
+    @field_validator("brand", "model", "colour")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
 class CheckRequest(BaseModel):
-    q: str = Field(..., min_length=3, max_length=200, description="Product query")
+    """Either `spec` (exact product from the catalog, preferred) or free-text `q`."""
+    q: Optional[str] = Field(default=None, min_length=3, max_length=200, description="Free-text product query")
+    spec: Optional[ProductSpec] = Field(default=None, description="Exact product from the catalog")
     pincode: Optional[str] = Field(
         default=None, pattern=r"^[1-9][0-9]{5}$", description="6-digit Indian delivery pincode"
     )
     cards: Optional[List[UserCard]] = Field(default=None, max_length=20, description="Cards the user holds")
     budget: Optional[float] = Field(default=None, gt=0, description="Max spend in INR")
+
+    @model_validator(mode="after")
+    def _need_product(self) -> "CheckRequest":
+        if self.spec is None and not (self.q or "").strip():
+            raise ValueError("give either spec (from /api/catalog) or q (free text)")
+        return self
 
 
 class DealPick(BaseModel):
@@ -294,7 +330,10 @@ class Recommendation(BaseModel):
 
 class Job(BaseModel):
     job_id: str
-    query: str
+    query: str                                   # free text, or the canonical name built from `spec`
+    spec: Optional[ProductSpec] = None           # set when the product came from the catalog picker
+    query_ambiguous: bool = False                # free text without a model or storage
+    missing_fields: List[str] = Field(default_factory=list)  # e.g. ["model", "storage", "colour"]
     pincode: Optional[str] = None
     cards: Optional[List[UserCard]] = None
     budget: Optional[float] = None

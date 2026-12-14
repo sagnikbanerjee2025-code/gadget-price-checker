@@ -31,13 +31,43 @@
 
   <!-- Form -->
   <form id="checkForm" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4" novalidate>
-    <div class="grid gap-4 md:grid-cols-12">
-      <label class="md:col-span-6 block">
+    <!-- Product: structured picker (default) or free text -->
+    <div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-sm font-medium text-slate-700">Product <span class="text-rose-500">*</span></span>
-        <input id="q" name="q" type="text" required minlength="3" maxlength="200" autocomplete="off"
-          placeholder="e.g. Apple iPhone 16 128GB Black"
-          class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
-      </label>
+        <button id="btnModeToggle" type="button" class="text-xs font-medium text-indigo-600 hover:underline">Can't find it? Type your own</button>
+      </div>
+      <div id="picker" class="mt-1 grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        <label class="block"><span class="text-xs text-slate-500">Category</span>
+          <select id="pCategory" class="pick mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-400">
+            <option value="">Choose…</option><option value="phone">Phone</option><option value="laptop">Laptop</option>
+          </select></label>
+        <label class="block"><span class="text-xs text-slate-500">Brand</span>
+          <select id="pBrand" disabled class="pick mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-400"></select></label>
+        <label class="block"><span class="text-xs text-slate-500">Model</span>
+          <select id="pModel" disabled class="pick mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-400"></select></label>
+        <label class="block"><span class="text-xs text-slate-500">Storage</span>
+          <select id="pStorage" disabled class="pick mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-400"></select></label>
+        <label id="pRamWrap" class="block"><span class="text-xs text-slate-500">RAM</span>
+          <select id="pRam" disabled class="pick mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-400"></select></label>
+        <label class="block"><span class="text-xs text-slate-500">Colour</span>
+          <select id="pColour" disabled class="pick mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-400"></select></label>
+      </div>
+      <div id="freeText" class="mt-1 hidden">
+        <input id="q" name="q" type="text" minlength="3" maxlength="200" autocomplete="off"
+          placeholder="Brand, model, storage and colour, e.g. Apple iPhone 16 128GB Black"
+          class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200">
+      </div>
+      <div id="vagueWarn" class="mt-2 hidden rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p><strong>Vague queries can match the wrong variant.</strong> <span id="vagueWhat"></span> Each retailer may pick a different product, so a vague check is shown but never ranked.</p>
+          <button id="btnCheckAnyway" type="button" class="rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100">Check anyway</button>
+        </div>
+      </div>
+      <p id="canonical" class="mt-2 text-sm text-slate-500"></p>
+    </div>
+
+    <div class="grid gap-4 md:grid-cols-12">
       <label class="md:col-span-3 block">
         <span class="text-sm font-medium text-slate-700">Delivery pincode <span class="text-slate-400 font-normal">(optional)</span></span>
         <input id="pincode" name="pincode" type="text" inputmode="numeric" maxlength="6" placeholder="560001" autocomplete="postal-code"
@@ -81,6 +111,7 @@
   <!-- Results -->
   <section id="results" class="hidden space-y-6">
     <div id="savedBanner" class="hidden rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"></div>
+    <div id="vagueBanner" class="hidden rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"></div>
 
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div id="jobHeader"></div>
@@ -258,6 +289,7 @@ function render() {
   $("results").classList.toggle("hidden", !job);
   if (!job) return;
   renderBanner();
+  renderVague();
   renderHeader();
   renderRecommendation();
   renderProgress();
@@ -275,6 +307,24 @@ function renderBanner() {
       <svg class="mt-0.5 h-4 w-4 flex-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
       <div><strong>Saved result from ${esc(fmtFull(S.saved.at))}, not live.</strong>
       Prices and offers may have changed since.${S.saved.file ? ` <span class="text-amber-700">(${esc(S.saved.file)})</span>` : ""}</div></div>`;
+}
+
+function renderVague() {
+  const el = $("vagueBanner"), job = S.job;
+  if (!job.query_ambiguous) { el.classList.add("hidden"); return; }
+  const missing = asList(job.missing_fields);
+  el.classList.remove("hidden");
+  el.innerHTML = `<strong>Query too vague to compare fairly — specify model, storage and colour.</strong>
+    ${missing.length ? `The query didn't specify ${esc(joinWords(missing))}. ` : ""}Each retailer picked its own product, so no best deal is shown.
+    Use the product picker above for an exact comparison.`;
+}
+
+function joinWords(a) { return a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`; }
+
+/** True when the backend chose not to rank (vague query, or retailers matched different variants). */
+function notRanked(job) {
+  const rec = job.recommendation;
+  return !!job.query_ambiguous || !!(rec && asList(rec.trade_offs).some((t) => String(t).startsWith("Not ranked")));
 }
 
 function renderHeader() {
@@ -296,7 +346,8 @@ function renderHeader() {
   else if (S.saved) status = badge("Incomplete (saved mid-run)", "amber");
   else status = `<span class="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700"><span class="pulse-dot h-2 w-2 rounded-full bg-sky-500"></span>Checking… ${doneCount}/${total} retailers done${S.lastUpdate ? ` · updated ${esc(S.lastUpdate.toLocaleTimeString("en-IN"))}` : ""}</span>`;
   $("jobHeader").innerHTML = `
-    <div class="flex flex-wrap items-center gap-2"><h2 class="text-lg font-semibold text-slate-900">${dash(job.query)}</h2>${status}</div>
+    <div class="flex flex-wrap items-center gap-2"><h2 class="text-lg font-semibold text-slate-900">${dash(job.query)}</h2>${status}${
+      job.spec ? badge("Exact product (picker)", "indigo") : job.query_ambiguous ? badge("Vague query", "red") : badge("Free text", "slate")}</div>
     <p class="mt-1 text-sm text-slate-500">${meta}</p>`;
 }
 
@@ -336,12 +387,15 @@ function renderRecommendation() {
   const toPick = (r, key) => r && { retailer: r.retailer, price: r[key], basis: key === "effective_price" ? r.basis : null, product_url: r.product_url };
 
   const best = rec && rec.best_deal ? rec.best_deal : null;
-  let bestOpts = { tone: "green", emptyNote: rec ? "No usable result with an effective price" : "Effective price not computed yet" };
+  const unranked = notRanked(job);
+  const rankNote = job.query_ambiguous ? "Not ranked: the query was too vague" : "Not ranked: retailers matched different variants";
+  let bestOpts = { tone: "green", emptyNote: unranked ? rankNote : rec ? "No usable result with an effective price" : "Effective price not computed yet" };
   let bestPick = best;
-  if (!bestPick && local.effective) { bestPick = toPick(local.effective, "effective_price"); bestOpts.computedLocally = true; }
+  // Browser fallback only when the backend sent no recommendation at all (never override "not ranked").
+  if (!bestPick && !rec && local.effective) { bestPick = toPick(local.effective, "effective_price"); bestOpts.computedLocally = true; }
 
-  let lowPick = rec && rec.lowest_listed ? rec.lowest_listed : null, lowOpts = { emptyNote: "No in-stock result with a price" };
-  if (!lowPick && local.listed) { lowPick = toPick(local.listed, "listed_price"); lowOpts.computedLocally = true; }
+  let lowPick = rec && rec.lowest_listed ? rec.lowest_listed : null, lowOpts = { emptyNote: unranked ? rankNote : "No in-stock result with a price" };
+  if (!lowPick && !rec && local.listed) { lowPick = toPick(local.listed, "listed_price"); lowOpts.computedLocally = true; }
 
   const tradeOffs = asList(rec && rec.trade_offs);
   const notConsidered = asList(rec && rec.not_considered);
@@ -417,9 +471,10 @@ function renderTable() {
   const job = S.job;
   const rows = sortedProgress(job);
   const picks = localPicks(job);
-  const rec = job.recommendation || {};
-  const bestRetailer = (rec.best_deal && rec.best_deal.retailer) || (picks.effective && picks.effective.retailer);
-  const lowRetailer = (rec.lowest_listed && rec.lowest_listed.retailer) || (picks.listed && picks.listed.retailer);
+  const rec = job.recommendation;
+  // Trust the backend when it sent a recommendation (it may deliberately rank nothing); else fall back.
+  const bestRetailer = rec ? rec.best_deal && rec.best_deal.retailer : picks.effective && picks.effective.retailer;
+  const lowRetailer = rec ? rec.lowest_listed && rec.lowest_listed.retailer : picks.listed && picks.listed.retailer;
   const budget = jobBudget();
 
   $("tableBody").innerHTML = rows.map((p) => {
@@ -566,6 +621,130 @@ function addCard() {
   $("cardBank").focus();
 }
 
+// ---------- Form: product picker (GET /api/catalog) ----------
+const OTHER = "__other__";
+const P = { products: [], mode: "picker", vagueAck: false };
+const BASIC_COLOURS = ["black", "white", "blue", "green", "pink", "red", "yellow", "purple", "violet", "gold", "silver",
+  "grey", "gray", "titanium", "teal", "ultramarine", "midnight", "starlight", "graphite", "orange", "lavender", "sage"];
+
+function fillSelect(el, options, placeholder, withOther) {
+  el.innerHTML = `<option value="">${esc(placeholder)}</option>` +
+    options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("") +
+    (withOther ? `<option value="${OTHER}">Other — type your own</option>` : "");
+  el.disabled = options.length === 0 && !withOther;
+  if (options.length === 1 && !withOther) el.value = options[0];  // only one choice: pick it
+}
+function clearSelect(el) { el.innerHTML = ""; el.disabled = true; }
+const uniq = (a) => [...new Set(a)];
+
+function pickedEntry() {
+  return P.products.find((p) => p.category === $("pCategory").value && p.brand === $("pBrand").value && p.model === $("pModel").value) || null;
+}
+
+function onCategory() {
+  const cat = $("pCategory").value;
+  ["pModel", "pStorage", "pRam", "pColour"].forEach((id) => clearSelect($(id)));
+  if (!cat) clearSelect($("pBrand"));
+  else fillSelect($("pBrand"), uniq(P.products.filter((p) => p.category === cat).map((p) => p.brand)), "Brand…", true);
+  onBrand();
+}
+function onBrand() {
+  const brand = $("pBrand").value;
+  if (brand === OTHER) return setMode("free");
+  ["pStorage", "pRam", "pColour"].forEach((id) => clearSelect($(id)));
+  if (!brand) clearSelect($("pModel"));
+  else fillSelect($("pModel"), P.products.filter((p) => p.category === $("pCategory").value && p.brand === brand).map((p) => p.model), "Model…", true);
+  onModel();
+}
+function onModel() {
+  if ($("pModel").value === OTHER) return setMode("free");
+  const e = pickedEntry();
+  if (!e) { ["pStorage", "pRam", "pColour"].forEach((id) => clearSelect($(id))); $("pRamWrap").classList.add("hidden"); return updateCanonical(); }
+  fillSelect($("pStorage"), uniq(e.variants.map((v) => v.storage)), "Storage…");
+  fillSelect($("pColour"), e.colours, "Colour…");
+  onStorage();
+}
+function onStorage() {
+  const e = pickedEntry();
+  const rams = e ? uniq(e.variants.filter((v) => v.storage === $("pStorage").value && v.ram).map((v) => v.ram)) : [];
+  const anyRam = !!e && e.variants.some((v) => v.ram);
+  $("pRamWrap").classList.toggle("hidden", !anyRam);
+  if (rams.length) fillSelect($("pRam"), rams, "RAM…"); else clearSelect($("pRam"));
+  updateCanonical();
+}
+
+/** The picked spec, or null if any required field is still empty. */
+function currentSpec() {
+  const e = pickedEntry();
+  if (!e) return null;
+  const storage = $("pStorage").value, colour = $("pColour").value, ram = $("pRam").value;
+  const needsRam = e.variants.some((v) => v.storage === storage && v.ram);
+  if (!storage || !colour || (needsRam && !ram)) return null;
+  const spec = { category: e.category, brand: e.brand, model: e.model, storage, colour };
+  if (needsRam) spec.ram = ram;
+  return spec;
+}
+/** Same format as the backend's catalog.canonical_name(). */
+function canonicalName(s) {
+  const name = s.model.toLowerCase().startsWith(s.brand.toLowerCase()) ? s.model : `${s.brand} ${s.model}`;
+  return `${name} ${s.ram ? `${s.ram} RAM ` : ""}${s.storage} ${s.colour}`;
+}
+function updateCanonical() {
+  const el = $("canonical");
+  if (P.mode !== "picker") {
+    el.innerHTML = `Free-text search. Include brand, model, storage and colour, or <button type="button" data-back-to-picker class="font-medium text-indigo-600 hover:underline">use the product picker</button> for an exact match.`;
+    return;
+  }
+  const s = currentSpec();
+  el.innerHTML = s
+    ? `You're checking: <strong class="text-slate-900">${esc(canonicalName(s))}</strong>`
+    : (P.products.length ? "Pick a product: every field is matched exactly at each retailer." : "");
+}
+
+function setMode(mode) {
+  P.mode = mode;
+  P.vagueAck = false;
+  const free = mode === "free";
+  $("picker").classList.toggle("hidden", free);
+  $("freeText").classList.toggle("hidden", !free);
+  $("vagueWarn").classList.add("hidden");
+  $("btnModeToggle").textContent = free ? "← Back to the product picker" : "Can't find it? Type your own";
+  $("btnModeToggle").classList.toggle("hidden", free && !P.products.length);
+  if (free) {
+    // Start the text box from whatever was already picked.
+    const parts = [$("pBrand").value, $("pModel").value].filter((v) => v && v !== OTHER);
+    if (!$("q").value.trim() && parts.length) $("q").value = parts.join(" ").replace(/^(\S+) \1\b/i, "$1") + " ";
+    $("q").focus();
+  } else {
+    if ($("pBrand").value === OTHER) { $("pBrand").value = ""; onBrand(); }
+    if ($("pModel").value === OTHER) { $("pModel").value = ""; onModel(); }
+  }
+  updateCanonical();
+}
+
+/** Which of storage / colour a free-text query is missing (shows the "vague" warning). */
+function vagueMissing(q) {
+  const t = q.toLowerCase(), missing = [];
+  if (!/\b\d+\s*(gb|tb)\b/.test(t)) missing.push("storage");
+  const colours = uniq([...BASIC_COLOURS, ...P.products.flatMap((p) => p.colours.map((c) => c.toLowerCase().split(/\s+/).pop()))]);  // last word: "Mist Blue" -> "blue"
+  if (!colours.some((c) => new RegExp(`\\b${c.replace(/[^a-z0-9]/g, "")}\\b`).test(t))) missing.push("colour");
+  return missing;
+}
+
+async function loadCatalog() {
+  try {
+    const res = await fetch("/api/catalog", { cache: "no-store" });
+    if (!res.ok) throw new Error(await apiError(res));
+    P.products = asList((await res.json()).products);
+    if (!P.products.length) throw new Error("empty catalog");
+    onCategory();
+  } catch (e) {
+    P.products = [];
+    setMode("free");
+    $("canonical").textContent = `Product list unavailable (${e.message}); type the product instead.`;
+  }
+}
+
 // ---------- API ----------
 async function apiError(res) {
   try {
@@ -616,10 +795,25 @@ async function submitCheck(ev) {
   ev.preventDefault();
   const err = $("formError");
   err.textContent = "";
-  const q = $("q").value.trim();
   const pincode = $("pincode").value.trim();
   const budgetRaw = $("budget").value.replace(/[₹,\s]/g, "");
-  if (q.length < 3) { err.textContent = "Enter a product (at least 3 characters)."; $("q").focus(); return; }
+  let product;
+  if (P.mode === "picker") {
+    const spec = currentSpec();
+    if (!spec) { err.textContent = "Pick category, brand, model, storage, RAM (if shown) and colour, or choose “Other — type your own”."; return; }
+    product = { spec };
+  } else {
+    const q = $("q").value.trim();
+    if (q.length < 3) { err.textContent = "Enter a product (at least 3 characters)."; $("q").focus(); return; }
+    const missing = vagueMissing(q);
+    if (missing.length && !P.vagueAck) {
+      $("vagueWhat").textContent = `Your text doesn't include ${joinWords(missing)}.`;
+      $("vagueWarn").classList.remove("hidden");
+      return;
+    }
+    product = { q };
+  }
+  $("vagueWarn").classList.add("hidden");
   if (pincode && !/^[1-9][0-9]{5}$/.test(pincode)) { err.textContent = "Pincode must be 6 digits and can't start with 0."; $("pincode").focus(); return; }
   let budget = null;
   if (budgetRaw) {
@@ -628,7 +822,7 @@ async function submitCheck(ev) {
   }
   if ($("cardBank").value.trim()) addCard(); // don't silently drop a typed-but-not-added card
 
-  const body = { q };
+  const body = { ...product };
   if (pincode) body.pincode = pincode;
   if (S.cards.length) body.cards = S.cards.map((c) => ({ ...c }));
   if (budget !== null) body.budget = budget;
@@ -773,6 +967,18 @@ $("tableBody").addEventListener("click", (e) => {
   S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
   renderTable();
 });
+
+$("pCategory").addEventListener("change", onCategory);
+$("pBrand").addEventListener("change", onBrand);
+$("pModel").addEventListener("change", onModel);
+$("pStorage").addEventListener("change", onStorage);
+$("pRam").addEventListener("change", updateCanonical);
+$("pColour").addEventListener("change", updateCanonical);
+$("btnModeToggle").addEventListener("click", () => setMode(P.mode === "picker" ? "free" : "picker"));
+$("canonical").addEventListener("click", (e) => { if (e.target.closest("[data-back-to-picker]") && P.products.length) setMode("picker"); });
+$("q").addEventListener("input", () => { P.vagueAck = false; $("vagueWarn").classList.add("hidden"); });
+$("btnCheckAnyway").addEventListener("click", () => { P.vagueAck = true; $("checkForm").requestSubmit(); });
+loadCatalog();
 
 // ?saved=1 opens the last saved result straight away (handy for demos).
 if (new URLSearchParams(location.search).has("saved")) loadSaved();
